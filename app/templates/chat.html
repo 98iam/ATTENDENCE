@@ -1,0 +1,221 @@
+{% extends "base_with_sidebar.html" %}
+
+{% block page_title %}Chat{% endblock %}
+
+{% block navbar_brand %}
+    <i class="fas fa-comments me-2"></i>Chat
+{% endblock %}
+
+{% block extra_styles %}
+<style>
+    .chat-container {
+        display: flex;
+        height: 80vh;
+        background: white;
+        border-radius: 20px;
+        box-shadow: 0 15px 35px rgba(0, 0, 0, 0.1);
+        overflow: hidden;
+    }
+    .user-list {
+        width: 30%;
+        border-right: 1px solid #e9ecef;
+        overflow-y: auto;
+    }
+    .user-list-item {
+        display: flex;
+        align-items: center;
+        padding: 15px;
+        cursor: pointer;
+        border-bottom: 1px solid #e9ecef;
+        transition: background-color 0.2s ease;
+    }
+    .user-list-item:hover, .user-list-item.active {
+        background-color: #f8f9fa;
+    }
+    .user-list-item img {
+        width: 40px;
+        height: 40px;
+        border-radius: 50%;
+        margin-right: 15px;
+    }
+    .chat-window {
+        width: 70%;
+        display: flex;
+        flex-direction: column;
+    }
+    .chat-header {
+        padding: 20px;
+        border-bottom: 1px solid #e9ecef;
+        font-weight: 600;
+    }
+    .message-area {
+        flex-grow: 1;
+        padding: 20px;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+    }
+    .message-bubble {
+        max-width: 70%;
+        padding: 10px 15px;
+        border-radius: 20px;
+        margin-bottom: 10px;
+        word-wrap: break-word;
+    }
+    .message-bubble.sent {
+        background-color: #667eea;
+        color: white;
+        align-self: flex-end;
+    }
+    .message-bubble.received {
+        background-color: #e9ecef;
+        color: #333;
+        align-self: flex-start;
+    }
+    .chat-input {
+        display: flex;
+        padding: 20px;
+        border-top: 1px solid #e9ecef;
+    }
+    .chat-input input {
+        flex-grow: 1;
+        border-radius: 20px;
+        border: 1px solid #ced4da;
+        padding: 10px 15px;
+    }
+    .chat-input button {
+        margin-left: 10px;
+        border-radius: 50%;
+        width: 45px;
+        height: 45px;
+        background: #667eea;
+        color: white;
+        border: none;
+    }
+</style>
+{% endblock %}
+
+{% block main_content %}
+<div class="container-fluid py-4">
+    <div class="chat-container">
+        <!-- User List -->
+        <div class="user-list" id="user-list">
+            {% for student in students %}
+                <div class="user-list-item" onclick="selectUser('{{ student.roll_number }}', '{{ student.name }}', '{{ student.profiles.avatar_url if student.profiles else 'https://via.placeholder.com/40' }}')">
+                    <img src="{{ student.profiles.avatar_url if student.profiles else 'https://via.placeholder.com/40' }}" alt="Avatar">
+                    <span>{{ student.name }}</span>
+                </div>
+            {% endfor %}
+        </div>
+
+        <!-- Chat Window -->
+        <div class="chat-window">
+            <div class="chat-header" id="chat-header">
+                Select a user to start chatting
+            </div>
+            <div class="message-area" id="message-area">
+                <!-- Messages will be dynamically inserted here -->
+            </div>
+            <div class="chat-input">
+                <input type="text" id="messageInput" placeholder="Type a message..." disabled>
+                <button id="sendMessageBtn" disabled><i class="fas fa-paper-plane"></i></button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+<script>
+    // NOTE: In a real application, the current user's roll number would come from a session or token.
+    // For this demo, we'll hardcode it. Let's assume user '001' is logged in.
+    const CURRENT_USER_ROLL_NUMBER = '001';
+    let activeChatRollNumber = null;
+
+    const socket = io();
+
+    socket.on('connect', () => {
+        console.log('Connected to chat server!');
+        // Join my private room to receive messages
+        socket.emit('join', { roll_number: CURRENT_USER_ROLL_NUMBER });
+    });
+
+    async function selectUser(rollNumber, name, avatar) {
+        if (rollNumber === CURRENT_USER_ROLL_NUMBER) {
+            alert("You can't chat with yourself!");
+            return;
+        }
+
+        activeChatRollNumber = rollNumber;
+        document.getElementById('chat-header').textContent = `Chat with ${name}`;
+        document.getElementById('messageInput').disabled = false;
+        document.getElementById('sendMessageBtn').disabled = false;
+
+        // Highlight active user
+        document.querySelectorAll('.user-list-item').forEach(item => item.classList.remove('active'));
+        event.currentTarget.classList.add('active');
+
+        // Fetch and display message history
+        const response = await fetch(`/messages/${CURRENT_USER_ROLL_NUMBER}/${rollNumber}`);
+        const result = await response.json();
+
+        const messageArea = document.getElementById('message-area');
+        messageArea.innerHTML = '';
+        if (result.success) {
+            result.data.forEach(message => {
+                appendMessage(message);
+            });
+        }
+    }
+
+    // Handle sending a message
+    document.getElementById('sendMessageBtn').addEventListener('click', sendMessage);
+    document.getElementById('messageInput').addEventListener('keypress', function(e) {
+        if (e.key === 'Enter') {
+            sendMessage();
+        }
+    });
+
+    function sendMessage() {
+        const input = document.getElementById('messageInput');
+        const content = input.value.trim();
+        if (!content || !activeChatRollNumber) return;
+
+        const messageData = {
+            from_roll_number: CURRENT_USER_ROLL_NUMBER,
+            to_roll_number: activeChatRollNumber,
+            content: content
+        };
+
+        socket.emit('send_message', messageData);
+        input.value = '';
+    }
+
+    // Listen for incoming messages
+    socket.on('receive_message', function(message) {
+        // Check if the message belongs to the active conversation
+        const from = message.from_roll_number;
+        const to = message.to_roll_number;
+
+        if ((from === CURRENT_USER_ROLL_NUMBER && to === activeChatRollNumber) || (from === activeChatRollNumber && to === CURRENT_USER_ROLL_NUMBER)) {
+            appendMessage(message);
+        }
+        // TODO: Add a notification for messages received for non-active chats
+    });
+
+    function appendMessage(message) {
+        const messageArea = document.getElementById('message-area');
+        const bubble = document.createElement('div');
+        bubble.classList.add('message-bubble');
+        bubble.textContent = message.content;
+
+        if (message.from_roll_number === CURRENT_USER_ROLL_NUMBER) {
+            bubble.classList.add('sent');
+        } else {
+            bubble.classList.add('received');
+        }
+
+        messageArea.appendChild(bubble);
+        messageArea.scrollTop = messageArea.scrollHeight; // Auto-scroll to bottom
+    }
+</script>
+{% endblock %}

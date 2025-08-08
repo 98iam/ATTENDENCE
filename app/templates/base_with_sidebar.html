@@ -74,6 +74,20 @@
                     <a class="nav-link {% if active_page == 'all_student_marks' %}active{% endif %}" href="{{ url_for('all_student_marks_route') }}"><i class="fas fa-graduation-cap me-2"></i>All Marks</a>
                 </li>
 
+                <!-- Divider for Social Features -->
+                <li class="nav-item"><hr class="my-2"></li>
+                <li class="nav-item-header ps-3 my-2 text-muted" style="font-size: 0.8rem;">SOCIAL</li>
+
+                <li class="nav-item">
+                    <a class="nav-link {% if active_page == 'feed' %}active{% endif %}" href="{{ url_for('feed_page') }}"><i class="fas fa-rss me-2"></i>Feed</a>
+                </li>
+                <li class="nav-item">
+                    <a class="nav-link {% if active_page == 'chat' %}active{% endif %}" href="{{ url_for('chat_page') }}"><i class="fas fa-comments me-2"></i>Chat</a>
+                </li>
+                <li class="nav-item">
+                    {# NOTE: In a real application, this would point to the logged-in user's profile #}
+                    <a class="nav-link {% if active_page == 'profile' %}active{% endif %}" href="{{ url_for('profile_page', roll_number='001') }}"><i class="fas fa-user me-2"></i>My Profile</a>
+                </li>
             </ul>
         </div>
     </div>

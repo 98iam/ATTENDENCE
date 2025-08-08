@@ -1,0 +1,130 @@
+{% extends "base_with_sidebar.html" %}
+
+{% block page_title %}Profile - {{ student.name }}{% endblock %}
+
+{% block navbar_brand %}
+    <i class="fas fa-user me-2"></i>Profile
+{% endblock %}
+
+{% block extra_styles %}
+<style>
+    .profile-card {
+        background: white;
+        border-radius: 20px;
+        box-shadow: 0 15px 35px rgba(0, 0, 0, 0.1);
+        padding: 30px;
+        margin-top: 20px;
+    }
+    .profile-avatar {
+        width: 150px;
+        height: 150px;
+        border-radius: 50%;
+        object-fit: cover;
+        border: 5px solid #fff;
+        box-shadow: 0 5px 15px rgba(0, 0, 0, 0.2);
+        margin: -75px auto 20px auto;
+        display: block;
+    }
+    .form-control, .form-select {
+        border-radius: 15px;
+        border: 2px solid #e9ecef;
+        padding: 12px 20px;
+        transition: all 0.3s ease;
+    }
+    .form-control:focus, .form-select:focus {
+        border-color: #667eea;
+        box-shadow: 0 0 0 0.2rem rgba(102, 126, 234, 0.25);
+    }
+    .btn-save-profile {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        border: none;
+        color: white;
+        padding: 12px 25px;
+        border-radius: 15px;
+        font-weight: 600;
+        transition: all 0.3s ease;
+    }
+    .btn-save-profile:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+    }
+</style>
+{% endblock %}
+
+{% block main_content %}
+<div class="container-fluid py-4">
+    <div class="profile-card text-center">
+        <img src="{{ student.avatar_url or 'https://via.placeholder.com/150' }}" alt="Avatar" class="profile-avatar">
+        <h2 class="mb-1">{{ student.name }}</h2>
+        <p class="text-muted">Roll Number: {{ student.roll_number }}</p>
+        <p class="lead mt-3">{{ student.bio or 'This student has not set a bio yet.' }}</p>
+        <hr>
+
+        <div class="text-start mt-4">
+            <h4>Edit Profile</h4>
+            <form id="profileUpdateForm">
+                <input type="hidden" id="rollNumber" value="{{ student.roll_number }}">
+                <div class="mb-3">
+                    <label for="avatarUrl" class="form-label">Avatar URL</label>
+                    <input type="url" class="form-control" id="avatarUrl" value="{{ student.avatar_url or '' }}" placeholder="https://example.com/avatar.png">
+                </div>
+                <div class="mb-3">
+                    <label for="bio" class="form-label">Bio</label>
+                    <textarea class="form-control" id="bio" rows="3" placeholder="Tell us something about yourself...">{{ student.bio or '' }}</textarea>
+                </div>
+                <button type="submit" class="btn btn-save-profile">
+                    <i class="fas fa-save me-2"></i>Save Changes
+                </button>
+            </form>
+            <div id="alert-container" class="mt-3"></div>
+        </div>
+    </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const form = document.getElementById('profileUpdateForm');
+    form.addEventListener('submit', async function(event) {
+        event.preventDefault();
+
+        const rollNumber = document.getElementById('rollNumber').value;
+        const avatarUrl = document.getElementById('avatarUrl').value.trim();
+        const bio = document.getElementById('bio').value.trim();
+
+        const response = await fetch('/profile/update', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+                roll_number: rollNumber,
+                avatar_url: avatarUrl,
+                bio: bio
+            })
+        });
+
+        const result = await response.json();
+        const alertContainer = document.getElementById('alert-container');
+
+        if (result.success) {
+            showAlert('Profile updated successfully!', 'success');
+        } else {
+            showAlert('Error: ' + result.error, 'danger');
+        }
+    });
+});
+
+function showAlert(message, type) {
+    const alertContainer = document.getElementById('alert-container');
+    const alert = document.createElement('div');
+    alert.className = `alert alert-${type} alert-dismissible fade show`;
+    alert.role = 'alert';
+    alert.innerHTML = `
+        ${message}
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    `;
+    alertContainer.innerHTML = '';
+    alertContainer.appendChild(alert);
+}
+</script>
+{% endblock %}

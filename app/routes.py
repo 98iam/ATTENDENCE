@@ -1,4 +1,4 @@
-from app import app, supabase
+from app import app, supabase, socketio
 from flask import render_template, request, jsonify, redirect, url_for
 from datetime import datetime, timedelta
 import json
@@ -513,6 +513,225 @@ def get_dashboard_data():
     except Exception as e:
         print(f"Error getting dashboard data: {e}")
         return jsonify({'success': False, 'error': str(e)}), 500
+
+# --- Social Network Features ---
+
+# Profile Page
+@app.route('/profile/<roll_number>')
+def profile_page(roll_number):
+    """Display a student's profile page."""
+    try:
+        # Get student base information
+        student_response = supabase.table('students').select('*').eq('roll_number', roll_number).single().execute()
+        student = student_response.data
+
+        # Get student profile information
+        profile_response = supabase.table('profiles').select('*').eq('student_roll_number', roll_number).maybe_single().execute()
+        profile = profile_response.data if profile_response.data else {}
+
+        # Combine student and profile data
+        student_profile = {**student, **profile}
+
+        # The 'profile.html' template will be created in a later step
+        return render_template('profile.html', student=student_profile)
+
+    except Exception as e:
+        print(f"Error in profile_page: {e}")
+        return render_template('error.html', error=f"Could not load profile for roll number {roll_number}. Error: {e}"), 500
+
+@app.route('/profile/update', methods=['POST'])
+def update_profile():
+    """Update a student's profile (bio, avatar)."""
+    try:
+        data = request.get_json()
+        roll_number = data.get('roll_number')
+        bio = data.get('bio')
+        avatar_url = data.get('avatar_url')
+
+        if not roll_number:
+            return jsonify({'success': False, 'error': 'Roll number is required'}), 400
+
+        # Upsert profile data
+        response = supabase.table('profiles').upsert({
+            'student_roll_number': roll_number,
+            'bio': bio,
+            'avatar_url': avatar_url
+        }, on_conflict='student_roll_number').execute()
+
+        if response.data:
+            return jsonify({'success': True, 'message': 'Profile updated successfully', 'data': response.data[0]})
+        else:
+            # Handle cases where Supabase might not return data on success
+            if hasattr(response, 'error') and response.error:
+                 return jsonify({'success': False, 'error': f'Database error: {response.error.message}'}), 500
+            return jsonify({'success': True, 'message': 'Profile update operation completed.'})
+
+    except Exception as e:
+        print(f"Error updating profile: {e}")
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+# Feed Page
+@app.route('/feed')
+def feed_page():
+    """Display the public feed page."""
+    try:
+        # Fetch posts and join with author's name and avatar
+        # The syntax for nested joins: table(foreign_key_name!inner(*))
+        post_response = supabase.table('posts').select(
+            '*, author:students(roll_number, name, profiles(avatar_url))'
+        ).order('created_at', desc=True).execute()
+
+        posts = post_response.data
+        return render_template('feed.html', posts=posts)
+    except Exception as e:
+        print(f"Error in feed_page: {e}")
+        return render_template('error.html', error=f"Could not load feed. Error: {e}"), 500
+
+@app.route('/feed/new', methods=['POST'])
+def new_post():
+    """Create a new post."""
+    try:
+        data = request.get_json()
+        roll_number = data.get('author_roll_number')
+        content = data.get('content')
+
+        if not roll_number or not content:
+            return jsonify({'success': False, 'error': 'Author and content are required'}), 400
+
+        # Insert new post
+        response = supabase.table('posts').insert({
+            'author_roll_number': roll_number,
+            'content': content
+        }).execute()
+
+        new_post_data = response.data[0]
+
+        # Fetch author details to broadcast with the post
+        author_response = supabase.table('students').select('roll_number, name, profiles(avatar_url)').eq('roll_number', roll_number).single().execute()
+        new_post_data['author'] = author_response.data
+
+        # Broadcast the new post to all clients
+        socketio.emit('new_post', new_post_data)
+
+        return jsonify({'success': True, 'message': 'Post created successfully', 'data': new_post_data})
+
+    except Exception as e:
+        print(f"Error creating new post: {e}")
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/feed/like', methods=['POST'])
+def like_post():
+    """Toggle a like on a post."""
+    try:
+        data = request.get_json()
+        post_id = data.get('post_id')
+        liker_roll_number = data.get('liker_roll_number')
+
+        if not post_id or not liker_roll_number:
+            return jsonify({'success': False, 'error': 'Post ID and liker roll number are required'}), 400
+
+        # Get the current post
+        post_response = supabase.table('posts').select('likes').eq('id', post_id).single().execute()
+        post = post_response.data
+
+        likes = post.get('likes', [])
+
+        # Toggle the like
+        if liker_roll_number in likes:
+            likes.remove(liker_roll_number)
+        else:
+            likes.append(liker_roll_number)
+
+        # Update the post with the new likes array
+        update_response = supabase.table('posts').update({'likes': likes}).eq('id', post_id).execute()
+        updated_post = update_response.data[0]
+
+        # Broadcast the like update to all clients
+        socketio.emit('post_liked', {'post_id': post_id, 'likes': updated_post['likes']})
+
+        return jsonify({'success': True, 'message': 'Like toggled successfully', 'data': updated_post})
+
+    except Exception as e:
+        print(f"Error liking post: {e}")
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+# Chat Feature
+@app.route('/chat')
+def chat_page():
+    """Display the main chat page."""
+    try:
+        # Fetch all students to display in the user list
+        students_response = supabase.table('students').select('roll_number, name, profiles(avatar_url)').execute()
+        students = students_response.data
+        return render_template('chat.html', students=students)
+    except Exception as e:
+        print(f"Error in chat_page: {e}")
+        return render_template('error.html', error=f"Could not load chat. Error: {e}"), 500
+
+@app.route('/messages/<from_roll_number>/<to_roll_number>')
+def get_messages(from_roll_number, to_roll_number):
+    """Fetch the message history between two users."""
+    try:
+        # Query for messages between the two users
+        messages_response = supabase.table('messages').select('*').in_(
+            'from_roll_number', [from_roll_number, to_roll_number]
+        ).in_(
+            'to_roll_number', [from_roll_number, to_roll_number]
+        ).order('created_at', desc=False).execute()
+
+        return jsonify({'success': True, 'data': messages_response.data})
+    except Exception as e:
+        print(f"Error fetching messages: {e}")
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+# Socket.IO Event Handlers for Chat
+@socketio.on('connect')
+def handle_connect():
+    """Handle a new client connection."""
+    print('Client connected:', request.sid)
+
+@socketio.on('disconnect')
+def handle_disconnect():
+    """Handle a client disconnection."""
+    print('Client disconnected:', request.sid)
+
+@socketio.on('join')
+def handle_join(data):
+    """Join a user to a room based on their roll number for private messaging."""
+    roll_number = data.get('roll_number')
+    if roll_number:
+        from flask_socketio import join_room
+        join_room(roll_number)
+        print(f"Client {request.sid} joined room {roll_number}")
+
+@socketio.on('send_message')
+def handle_send_message(data):
+    """Handle sending a message."""
+    try:
+        from_roll = data.get('from_roll_number')
+        to_roll = data.get('to_roll_number')
+        content = data.get('content')
+
+        if not from_roll or not to_roll or not content:
+            return # Or emit an error back to sender
+
+        # Save message to the database
+        response = supabase.table('messages').insert({
+            'from_roll_number': from_roll,
+            'to_roll_number': to_roll,
+            'content': content
+        }).execute()
+
+        new_message = response.data[0]
+
+        # Emit the message to the recipient's room
+        socketio.emit('receive_message', new_message, room=to_roll)
+        # Also send it back to the sender for confirmation
+        socketio.emit('receive_message', new_message, room=from_roll)
+
+    except Exception as e:
+        print(f"Error handling message: {e}")
+
 
 # Helper Functions
 def calculate_dashboard_stats(students, attendance_records):

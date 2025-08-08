@@ -1,0 +1,249 @@
+{% extends "base_with_sidebar.html" %}
+
+{% block page_title %}Public Feed{% endblock %}
+
+{% block navbar_brand %}
+    <i class="fas fa-rss me-2"></i>Public Feed
+{% endblock %}
+
+{% block extra_styles %}
+<style>
+    .feed-card {
+        background: white;
+        border-radius: 20px;
+        box-shadow: 0 15px 35px rgba(0, 0, 0, 0.1);
+        padding: 30px;
+        margin-top: 20px;
+    }
+    .post-composer {
+        margin-bottom: 30px;
+    }
+    .post {
+        display: flex;
+        padding: 20px;
+        border-bottom: 1px solid #e9ecef;
+    }
+    .post:last-child {
+        border-bottom: none;
+    }
+    .post-avatar img {
+        width: 50px;
+        height: 50px;
+        border-radius: 50%;
+        object-fit: cover;
+        margin-right: 20px;
+    }
+    .post-content {
+        width: 100%;
+    }
+    .post-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 10px;
+    }
+    .post-author {
+        font-weight: 600;
+    }
+    .post-time {
+        font-size: 0.8rem;
+        color: #6c757d;
+    }
+    .post-body {
+        margin-bottom: 15px;
+    }
+    .post-actions {
+        display: flex;
+        align-items: center;
+    }
+    .like-btn {
+        background: none;
+        border: none;
+        color: #6c757d;
+        cursor: pointer;
+        transition: all 0.2s ease;
+    }
+    .like-btn.liked {
+        color: #e91e63;
+    }
+    .like-btn:hover {
+        transform: scale(1.2);
+    }
+    .like-count {
+        margin-left: 5px;
+        font-size: 0.9rem;
+        font-weight: 600;
+    }
+    .form-control {
+        border-radius: 15px;
+    }
+    .btn-post {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        border: none;
+        color: white;
+        border-radius: 15px;
+        font-weight: 600;
+    }
+</style>
+{% endblock %}
+
+{% block main_content %}
+<div class="container-fluid py-4">
+    <div class="feed-card">
+        <!-- Post Composer -->
+        <div class="post-composer">
+            <h4>Create a new post</h4>
+            <form id="newPostForm">
+                <div class="mb-3">
+                    <textarea class="form-control" id="postContent" rows="3" placeholder="What's happening?" required></textarea>
+                </div>
+                <button type="submit" class="btn btn-post float-end">
+                    <i class="fas fa-paper-plane me-2"></i>Post
+                </button>
+            </form>
+        </div>
+        <hr>
+        <!-- Feed Container -->
+        <div id="feed-container">
+            {% for post in posts %}
+                {{ render_post(post) }}
+            {% endfor %}
+        </div>
+    </div>
+</div>
+
+{# Define a macro to render a post, so we can reuse it in JavaScript #}
+{% macro render_post(post) %}
+<div class="post" id="post-{{ post.id }}">
+    <div class="post-avatar">
+        <img src="{{ post.author.profiles.avatar_url if post.author.profiles else 'https://via.placeholder.com/50' }}" alt="Avatar">
+    </div>
+    <div class="post-content">
+        <div class="post-header">
+            <span class="post-author">{{ post.author.name }}</span>
+            <span class="post-time">{{ post.created_at|format_datetime }}</span>
+        </div>
+        <div class="post-body">
+            {{ post.content }}
+        </div>
+        <div class="post-actions">
+            {# NOTE: '001' is a placeholder for the logged-in user's roll number #}
+            <button class="like-btn {% if '001' in post.likes %}liked{% endif %}" onclick="likePost({{ post.id }})">
+                <i class="fas fa-heart"></i>
+            </button>
+            <span class="like-count">{{ post.likes|length }}</span>
+        </div>
+    </div>
+</div>
+{% endmacro %}
+
+
+<script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+<script>
+    // NOTE: In a real application, the current user's roll number would come from a session or token.
+    // For this demo, we'll hardcode it. Let's assume user '001' is logged in.
+    const CURRENT_USER_ROLL_NUMBER = '001';
+
+    // Connect to Socket.IO server
+    const socket = io();
+
+    socket.on('connect', () => {
+        console.log('Connected to server!');
+        // Join a room for private messages, if needed on this page
+    });
+
+    // Handle new post form submission
+    document.getElementById('newPostForm').addEventListener('submit', async function(event) {
+        event.preventDefault();
+        const content = document.getElementById('postContent').value.trim();
+        if (!content) return;
+
+        const response = await fetch('/feed/new', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                author_roll_number: CURRENT_USER_ROLL_NUMBER,
+                content: content
+            })
+        });
+
+        const result = await response.json();
+        if (result.success) {
+            document.getElementById('postContent').value = '';
+        } else {
+            alert('Error creating post: ' + result.error);
+        }
+    });
+
+    // Handle liking a post
+    async function likePost(postId) {
+        const response = await fetch('/feed/like', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                post_id: postId,
+                liker_roll_number: CURRENT_USER_ROLL_NUMBER
+            })
+        });
+
+        const result = await response.json();
+        if (!result.success) {
+            alert('Error liking post: ' + result.error);
+        }
+    }
+
+    // Listen for real-time updates
+    socket.on('new_post', function(post) {
+        const feedContainer = document.getElementById('feed-container');
+        const postHtml = renderPost(post);
+        feedContainer.insertAdjacentHTML('afterbegin', postHtml);
+    });
+
+    socket.on('post_liked', function(data) {
+        const postElement = document.getElementById(`post-${data.post_id}`);
+        if (postElement) {
+            const likeCount = postElement.querySelector('.like-count');
+            const likeBtn = postElement.querySelector('.like-btn');
+
+            likeCount.textContent = data.likes.length;
+            if (data.likes.includes(CURRENT_USER_ROLL_NUMBER)) {
+                likeBtn.classList.add('liked');
+            } else {
+                likeBtn.classList.remove('liked');
+            }
+        }
+    });
+
+    // Function to render a post using JavaScript, mirroring the Jinja macro
+    function renderPost(post) {
+        const avatarUrl = (post.author.profiles && post.author.profiles.avatar_url) ? post.author.profiles.avatar_url : 'https://via.placeholder.com/50';
+        const isLiked = post.likes.includes(CURRENT_USER_ROLL_NUMBER) ? 'liked' : '';
+
+        // A simple way to format time, not as robust as the backend filter
+        const postTime = new Date(post.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+        return `
+            <div class="post" id="post-${post.id}">
+                <div class="post-avatar">
+                    <img src="${avatarUrl}" alt="Avatar">
+                </div>
+                <div class="post-content">
+                    <div class="post-header">
+                        <span class="post-author">${post.author.name}</span>
+                        <span class="post-time">${postTime}</span>
+                    </div>
+                    <div class="post-body">
+                        ${post.content}
+                    </div>
+                    <div class="post-actions">
+                        <button class="like-btn ${isLiked}" onclick="likePost(${post.id})">
+                            <i class="fas fa-heart"></i>
+                        </button>
+                        <span class="like-count">${post.likes.length}</span>
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+</script>
+{% endblock %}
